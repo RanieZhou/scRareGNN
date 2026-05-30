@@ -1,0 +1,30 @@
+# scRareGNN server environment (pins mirror the locally-verified versions).
+#
+# IMPORTANT: install PyTorch SEPARATELY first, with the CUDA build matching the
+# server, BEFORE installing this file. Do NOT add torch here or pip may pull a
+# CPU-only wheel.
+#   pip install torch --index-url https://download.pytorch.org/whl/cu121
+#   python -c "import torch; print(torch.__version__, torch.cuda.is_available())"  # must be True
+#
+# The GAT is hand-written in pure PyTorch (scatter_add_); torch_geometric / dgl
+# are NOT required.
+#
+# Then:  pip install -r requirements-server.txt
+#        pip install -e .            # registers the scraregnn package
+
+# --- core (from pyproject.toml) ---
+numpy==2.4.4
+scipy==1.17.1
+scikit-learn==1.8.0
+pandas==2.3.3
+anndata==0.12.11
+scanpy==1.11.5
+scvi-tools==1.4.2
+pyyaml==6.0.3
+
+# scvi-tools backend (pulled in transitively, pinned for reproducibility)
+lightning==2.6.1
+pytorch-lightning==2.6.1
+
+# --- sc-SynO baseline comparison scripts ---
+imbalanced-learn==0.14.1

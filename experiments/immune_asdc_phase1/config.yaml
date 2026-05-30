@@ -1,0 +1,74 @@
+# Human Immune Health Atlas — ASDC rare cell detection
+# Target: ASDC (AXL+ SIGLEC6+ Dendritic Cells), 522 cells (2.24%)
+# Dataset: DC subset from Human Immune Health Atlas, 23287 cells
+# Note: raw counts stored in adata.raw.X, extracted to layers["counts"] by run.py
+
+data:
+  raw_path: data/raw/human_immune_health/human_immune_health_atlas_dc.h5ad
+  counts_layer: counts
+  batch_key: batch_id
+  rare_cell_type: "ASDC"
+  cell_type_col: "AIFI_L2"
+
+splits:
+  strategy: stratified
+  train_frac: 0.7
+  val_frac: 0.15
+  test_frac: 0.15
+  seed: 42
+
+scvi:
+  n_latent: 20
+  max_epochs: 100
+  batch_size: 128
+  early_stopping: true
+
+graph:
+  k: 15
+  metric: cosine
+  symmetrize: true
+  add_self_loops: true
+
+model:
+  hidden_dim: 64
+  n_heads: 4
+  n_layers: 2
+  proj_dim: 128
+  n_classes: 2
+  dropout: 0.2
+
+training:
+  max_epochs: 200
+  lr: 1.0e-3
+  weight_decay: 1.0e-4
+  patience: 40
+  min_epochs: 20
+  warmup_epochs: 25
+  alpha: 1.0
+  beta: 0.5
+  gamma: 0.05
+  focal_alpha: 0.85
+  focal_gamma: 2.0
+  lambda_topo: 0.5
+  supcon_temp: 0.1
+  supcon_batch: 256
+  supcon_min_rare: 32
+  supcon_min_cells: 20
+  bank_size: 256
+  max_grad_norm: 1.0
+
+topology:
+  d_max: 2.0
+  eps: 1.0e-8
+
+evaluation:
+  fdr: 0.05
+  threshold_criterion: f1
+
+outputs:
+  checkpoint_dir: outputs/checkpoints/immune_asdc
+  metrics_dir: outputs/metrics/immune_asdc
+  log_dir: outputs/logs/immune_asdc
+  graph_cache: data/graphs/immune_dc_k15_cosine.pt
+  topology_cache: data/graphs/immune_dc_asdc_topology_difficulty.pt
+  scvi_dir: outputs/checkpoints/immune_asdc/scvi

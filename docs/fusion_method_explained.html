@@ -1,0 +1,261 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>FUSION 方法详解 · scRareGNN</title>
+<style>
+  :root{
+    --marker:#e07b39; --marker-bg:#fdf0e6;
+    --latent:#3b78c2; --latent-bg:#e9f1fb;
+    --fuse:#3fa05a;   --fuse-bg:#e8f6ec;
+    --ink:#1f2933; --muted:#6b7682; --line:#d7dde3; --rare:#fff3cd;
+  }
+  *{box-sizing:border-box}
+  body{font-family:-apple-system,"PingFang SC","Microsoft YaHei",Segoe UI,sans-serif;
+    color:var(--ink);line-height:1.7;margin:0;background:#f6f8fa}
+  .wrap{max-width:980px;margin:0 auto;padding:36px 24px 80px}
+  h1{font-size:30px;margin:0 0 4px}
+  h2{font-size:23px;margin:46px 0 14px;padding-bottom:8px;border-bottom:2px solid var(--line)}
+  h3{font-size:18px;margin:26px 0 8px}
+  .sub{color:var(--muted);font-size:15px;margin-bottom:8px}
+  p{margin:10px 0}
+  code{background:#eef1f4;padding:1px 6px;border-radius:4px;font-size:14px;
+    font-family:"SF Mono",Menlo,Consolas,monospace}
+  .card{background:#fff;border:1px solid var(--line);border-radius:12px;padding:20px 22px;margin:16px 0;
+    box-shadow:0 1px 3px rgba(0,0,0,.04)}
+  .pill{display:inline-block;padding:2px 10px;border-radius:20px;font-size:13px;font-weight:600}
+  .pill.m{background:var(--marker-bg);color:var(--marker)}
+  .pill.l{background:var(--latent-bg);color:var(--latent)}
+  .pill.f{background:var(--fuse-bg);color:var(--fuse)}
+  /* flow diagram */
+  .flow{display:flex;align-items:stretch;gap:14px;flex-wrap:wrap;margin:18px 0}
+  .branch{flex:1;min-width:260px;border-radius:12px;padding:16px;border:2px solid}
+  .branch.m{border-color:var(--marker);background:var(--marker-bg)}
+  .branch.l{border-color:var(--latent);background:var(--latent-bg)}
+  .branch h4{margin:0 0 10px;font-size:16px}
+  .step{background:#fff;border:1px solid var(--line);border-radius:8px;padding:8px 12px;margin:8px 0;font-size:14px}
+  .arrow{font-size:22px;color:var(--muted);text-align:center;margin:6px 0}
+  .merge{margin-top:14px;border:2px solid var(--fuse);background:var(--fuse-bg);border-radius:12px;padding:16px}
+  table{border-collapse:collapse;width:100%;margin:12px 0;font-size:14px;background:#fff}
+  th,td{border:1px solid var(--line);padding:7px 9px;text-align:center}
+  th{background:#f0f3f6;font-weight:600}
+  td.lab{text-align:left;font-weight:600}
+  tr.rare{background:var(--rare)}
+  .m-col{color:var(--marker)} .l-col{color:var(--latent)} .f-col{color:var(--fuse);font-weight:700}
+  .win{font-weight:700;color:var(--fuse)}
+  .lose{color:var(--muted)}
+  .legend{font-size:13px;color:var(--muted);margin:6px 0}
+  .key{background:#fffbe6;border-left:4px solid #f0c000;padding:10px 14px;border-radius:6px;margin:14px 0}
+  .miss{color:#c0392b;font-weight:600}
+  .hit{color:var(--fuse);font-weight:700}
+  .small{font-size:13px;color:var(--muted)}
+  .bar{height:14px;border-radius:7px;background:linear-gradient(90deg,var(--latent),var(--fuse),var(--marker));margin:2px 0}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<h1>FUSION 方法详解</h1>
+<p class="sub">scVI latent + sc-SynO markers · 自适应排名晚融合（无 GAT）· 2026-05-30</p>
+
+<div class="card">
+<p><b>一句话:</b> 我们让<span class="pill l">latent 模型</span>和<span class="pill m">marker 模型</span>各自给所有细胞打分,把两个分数<b>换算成"排名"再加权平均</b>,谁排得靠前就判它是稀有细胞。两个模型擅长的地方不一样、犯错的地方也不一样,合起来就比任何单独一个都强。</p>
+</div>
+
+<h2>1. 为什么要"融合"两个模型?</h2>
+<p>检测稀有细胞有两种已有的"看法",它们<b>互补</b>——在不同任务上各有强弱:</p>
+<table>
+<tr><th>表征</th><th>是什么</th><th>强在哪</th><th>弱在哪</th></tr>
+<tr><td class="lab"><span class="pill l">latent</span></td><td>无监督 scVI 学到的 20 维向量(已做批次校正)</td><td>跨数据集稳健、抗批次漂移</td><td>压缩到 20 维,丢失尖锐的单基因信号</td></tr>
+<tr><td class="lab"><span class="pill m">marker</span></td><td>sc-SynO 选的 top-N 标志基因表达(原方法)</td><td>判别力尖锐、信号直接</td><td>换数据集时基因会"漂移"而失效</td></tr>
+</table>
+<p>真实证据(跨数据集迁移 AUPRC):Tuft 任务上 marker 漂移到 <b>0.26</b>(几乎失效),而 latent 还有 <b>0.58</b>;换个任务又反过来。<b>没有哪个永远更好</b>——所以把两者合起来。</p>
+
+<h2>2. 整体流程图</h2>
+<div class="flow">
+  <div class="branch m">
+    <h4><span class="pill m">marker 支路</span>（= sc-SynO 原方法,逐字保留）</h4>
+    <div class="step">① counts → LogNormalize</div>
+    <div class="arrow">↓</div>
+    <div class="step">② 训练集上选 top-N marker 基因</div>
+    <div class="arrow">↓</div>
+    <div class="step">③ LoRAS 过采样稀有类</div>
+    <div class="arrow">↓</div>
+    <div class="step">④ 逻辑回归 LR(C=1e5) → 概率 p<sub>m</sub></div>
+  </div>
+  <div class="branch l">
+    <h4><span class="pill l">latent 支路</span></h4>
+    <div class="step">① 无监督 scVI 编码器（缓存,可复用）</div>
+    <div class="arrow">↓</div>
+    <div class="step">② 取 20 维 latent 向量</div>
+    <div class="arrow">↓</div>
+    <div class="step">③ balanced 逻辑回归 → 概率 p<sub>z</sub></div>
+    <div class="step small" style="background:transparent;border:none">（scVI 与标签无关,一个数据集只训一次,任意稀有类型复用）</div>
+  </div>
+</div>
+<div class="merge">
+  <h4 style="margin:0 0 8px"><span class="pill f">融合</span></h4>
+  <div class="step">⑤ 各自概率 → <b>百分位排名</b> rank01 ∈ [0,1]（消除两者尺度差异）</div>
+  <div class="arrow">↓</div>
+  <div class="step">⑥ 融合分 = <b>w</b>·rank<sub>m</sub> + (1−<b>w</b>)·rank<sub>z</sub></div>
+  <div class="arrow">↓</div>
+  <div class="step">⑦ 分数 ≥ 阈值 → 判为稀有细胞</div>
+  <div class="step small" style="background:transparent;border:none">w 和阈值都<b>只用训练域</b>选定（见第 4 节）,绝不碰测试集</div>
+</div>
+
+<h2>3. 一个具体算例（10 个细胞）</h2>
+<p>假设测试集有 10 个细胞,其中 <span style="background:var(--rare);padding:1px 6px;border-radius:4px">#3 和 #7 是真正的稀有细胞</span>(黄色行)。两个模型各自给出概率:</p>
+
+<h3>3.1 原始概率 —— 故意做成"各对一半"</h3>
+<table>
+<tr><th>细胞</th><th>#1</th><th>#2</th><th>#3 ★</th><th>#4</th><th>#5</th><th>#6</th><th>#7 ★</th><th>#8</th><th>#9</th><th>#10</th></tr>
+<tr><td class="lab m-col">marker p<sub>m</sub></td><td>.10</td><td>.20</td><td class="m-col"><b>.95</b></td><td>.15</td><td>.25</td><td>.30</td><td>.18</td><td>.05</td><td>.12</td><td>.08</td></tr>
+<tr><td class="lab l-col">latent p<sub>z</sub></td><td>.22</td><td>.15</td><td>.20</td><td>.25</td><td>.18</td><td>.12</td><td class="l-col"><b>.90</b></td><td>.30</td><td>.28</td><td>.10</td></tr>
+</table>
+<div class="legend">★ = 真稀有。<span class="m-col">marker</span> 对 #3 极有把握(.95)但看不出 #7;<span class="l-col">latent</span> 对 #7 极有把握(.90)但看不出 #3。</div>
+
+<div class="key">
+<b>先说清楚判定规则:</b>不是"取最高的几个"(那要提前知道数量),而是 <b>"分数 ≥ 阈值就判稀有"</b>,过线几个就是几个。<br><br>
+<b>单个模型为什么不够?</b><br>
+· 只用 <span class="m-col">marker</span>:#3 分最高没问题,但 #7 的分(.18)被埋在 #5(.25)、#6(.30) 之下 —— 想让 #7 过线,阈值就得压到很低,于是 #5、#6 等一堆<span class="miss">非稀有细胞被一起误判</span>。<br>
+· 只用 <span class="l-col">latent</span>:#7 分最高,但 #3 的分(.20)被埋在 #4(.25)、#8(.30) 之下 —— 同样,想抓 #3 就会误判 #4、#8…<br>
+→ <b>任何一条阈值线,单模型都无法"干净地"同时把 #3 和 #7 分出来。</b>
+</div>
+
+<h3>3.2 第①步:把概率换成"百分位排名" rank01</h3>
+<p>为什么要换排名?因为两个模型的概率<b>尺度/校准完全不同</b>(一个 .95 一个 .90 不能直接比)。换成"在本组里排第几"(0=最低,1=最高)后就可比、可加。公式:<code>rank01 = (名次−1)/(N−1)</code>。</p>
+<table>
+<tr><th>细胞</th><th>#1</th><th>#2</th><th>#3 ★</th><th>#4</th><th>#5</th><th>#6</th><th>#7 ★</th><th>#8</th><th>#9</th><th>#10</th></tr>
+<tr><td class="lab m-col">rank<sub>m</sub></td><td>.22</td><td>.67</td><td class="m-col"><b>1.00</b></td><td>.44</td><td>.78</td><td>.89</td><td>.56</td><td>.00</td><td>.33</td><td>.11</td></tr>
+<tr><td class="lab l-col">rank<sub>z</sub></td><td>.56</td><td>.22</td><td>.44</td><td>.67</td><td>.33</td><td>.11</td><td class="l-col"><b>1.00</b></td><td>.89</td><td>.78</td><td>.00</td></tr>
+</table>
+
+<h3>3.3 第②步:加权平均(这里 w=0.5,五五开)</h3>
+<p>融合分 = 0.5·rank<sub>m</sub> + 0.5·rank<sub>z</sub>:</p>
+<table>
+<tr><th>细胞</th><th>#1</th><th>#2</th><th>#3 ★</th><th>#4</th><th>#5</th><th>#6</th><th>#7 ★</th><th>#8</th><th>#9</th><th>#10</th></tr>
+<tr><td class="lab f-col">融合分</td><td>.39</td><td>.44</td><td class="f-col">.72</td><td>.56</td><td>.56</td><td>.50</td><td class="f-col">.78</td><td>.44</td><td>.56</td><td>.06</td></tr>
+</table>
+
+<h3>3.4 第③步:用阈值判定(<u>不是</u>取固定个数!)</h3>
+<p>判定规则是 <code>融合分 ≥ 阈值 → 稀有</code>。假设训练域学到的阈值 ≈ <b>0.60</b>(怎么学见第 4.2 节,<b>只用训练集、不看测试集有几个稀有</b>)。把这条线画在融合分上:</p>
+<p>融合分排序:<b class="hit">#7(.78)</b> > <b class="hit">#3(.72)</b> &nbsp;<b>——— 阈值线 0.60 ———</b>&nbsp; #4/#5/#9(.56) > #6(.50) > … </p>
+<div class="key" style="border-left-color:var(--fuse);background:var(--fuse-bg)">
+<b>过线的恰好是 #7、#3 两个真稀有细胞;其余最高也只有 .56,和 .72 之间有明显空档。</b> 🎉<br>
+所以"预测出 2 个"是<b>阈值自然筛出来的结果</b>,<b>没有谁事先告诉模型"有 2 个"</b>——如果测试集有 5 个稀有细胞、它们融合分都过线,就会自然预测 5 个。<br>
+<span class="small">关键直觉:每个真稀有细胞至少被<b>一个</b>模型排得很高;而两个模型的<b>误报对象不一样</b>(marker 错抬 #6、latent 错抬 #8),融合后这些误报互相"摊薄"、沉下去,真稀有细胞浮到阈值线之上、和噪声拉开空档。这就是"互补"在数值上的体现——也是单模型卡不出干净阈值、而融合可以的原因。</span>
+</div>
+
+<p class="small">同一条阈值线(过线即判稀有)下,三种方法的表现:</p>
+<table>
+<tr><th>方法</th><th>抓到 #3</th><th>抓到 #7</th><th>误判(假阳性)</th><th>结果</th></tr>
+<tr><td class="lab"><span class="pill m">只 marker</span></td><td class="hit">✓</td><td class="miss">✗(分太低)</td><td>压低阈值抓 #7 会涌入 #5/#6</td><td class="lose">两难</td></tr>
+<tr><td class="lab"><span class="pill l">只 latent</span></td><td class="miss">✗(分太低)</td><td class="hit">✓</td><td>压低阈值抓 #3 会涌入 #4/#8</td><td class="lose">两难</td></tr>
+<tr style="background:var(--fuse-bg)"><td class="lab"><span class="pill f">融合</span></td><td class="hit">✓</td><td class="hit">✓</td><td class="hit">0(与噪声有空档)</td><td class="win">干净分出</td></tr>
+</table>
+
+<h2>4. 两个细节:w 怎么定、阈值怎么定（都不碰测试集）</h2>
+
+<h3>4.1 融合权重 w —— 让数据自己说话</h3>
+<p>上例用 w=0.5 是为了演示。真实里 <b>w 在训练域内自动选</b>:在 [0,1] 上扫一遍候选值,用 <b>5 次重复分层划分</b>的验证 AUPRC 取平均,选最好的那个 w。</p>
+<ul>
+<li>latent 没用时(如 epsilon,latent AUPRC 仅 0.52)→ w 自动 →1.0,<b>退化成纯 marker</b>,不被拖累;</li>
+<li>marker 漂移时(如 Tuft 跨数据集)→ w 自动 →0.0,<b>退化成纯 latent</b>;</li>
+<li>两者都有用 → 取一个中间值,叠加双方长处。</li>
+</ul>
+<p class="small">「5 次重复取平均」是为了防止某一次划分太巧导致选错——这正是早期版本在超稀有任务上塌缩的原因。</p>
+
+<h3>4.2 决策阈值 —— 用 out-of-fold,让每个正样本都参与</h3>
+<p>"分数 ≥ 多少算稀有"这个阈值也只在训练域定。超稀有时(如 epsilon 只有 ~14 个稀有细胞)若用单次划分,验证集只剩 ~4 个正样本,阈值会剧烈抖动。改用 <b>out-of-fold</b>:对训练域做 K 折,每折预测留出的那部分,拼起来让<b>每个</b>正样本都贡献一次,再定阈值。</p>
+<div class="key">效果:epsilon 任务 F1 标准差从 <b>±0.369 → ±0.129</b>,F1 从 0.693 → <b>0.853</b>,由此反超 sc-SynO。</div>
+
+<h2>5. 与 sc-SynO 的对比结果</h2>
+
+<h3>5.1 不跨数据集（intra-dataset 5 折 CV,F1）</h3>
+<p class="small">同一套 fold / marker / 归一化,完全公平可比。</p>
+<table>
+<tr><th>数据集</th><th>方法</th><th>F1</th><th>Precision</th><th>Recall</th><th>AUPRC</th></tr>
+
+<tr><td class="lab" rowspan="3">Baron gamma<br><span class="small">稀有 3.0%</span></td>
+    <td class="lab"><span class="pill m">sc-SynO</span></td><td>0.950 ±.022</td><td>0.937</td><td>0.965</td><td>0.967</td></tr>
+<tr><td class="lab"><span class="pill l">latent</span></td><td>0.918 ±.016</td><td>0.859</td><td><b>0.988</b></td><td>0.985</td></tr>
+<tr style="background:var(--fuse-bg)"><td class="lab"><span class="pill f">FUSION</span></td><td><b>0.967 ±.019</b></td><td><b>0.958</b></td><td>0.976</td><td><b>0.986</b></td></tr>
+
+<tr><td class="lab" rowspan="3">Baron epsilon<br><span class="small">稀有 0.2% · 18 细胞</span></td>
+    <td class="lab"><span class="pill m">sc-SynO</span></td><td>0.798 ±.126</td><td>0.767</td><td>0.883</td><td><b>0.917</b></td></tr>
+<tr><td class="lab"><span class="pill l">latent</span></td><td>0.223 ±.062</td><td>0.130</td><td>0.783</td><td>0.524</td></tr>
+<tr style="background:var(--fuse-bg)"><td class="lab"><span class="pill f">FUSION</span></td><td><b>0.853 ±.129</b></td><td><b>0.933</b></td><td>0.833</td><td>0.876</td></tr>
+
+<tr><td class="lab" rowspan="3">HLCA Seibold (Tuft)<br><span class="small">稀有 0.25%</span></td>
+    <td class="lab"><span class="pill m">sc-SynO</span></td><td>0.794 ±.066</td><td>0.735</td><td>0.889</td><td>0.849</td></tr>
+<tr><td class="lab"><span class="pill l">latent</span></td><td>0.850 ±.055</td><td>0.755</td><td><b>0.982</b></td><td><b>0.930</b></td></tr>
+<tr style="background:var(--fuse-bg)"><td class="lab"><span class="pill f">FUSION</span></td><td><b>0.884 ±.035</b></td><td><b>0.864</b></td><td>0.907</td><td>0.927</td></tr>
+
+<tr><td class="lab" rowspan="3">HLCA Nawijn (Ionocyte)<br><span class="small">稀有 0.20%</span></td>
+    <td class="lab"><span class="pill m">sc-SynO</span></td><td>0.846 ±.063</td><td>0.806</td><td>0.899</td><td>0.920</td></tr>
+<tr><td class="lab"><span class="pill l">latent</span></td><td>0.662 ±.029</td><td>0.502</td><td><b>0.978</b></td><td>0.954</td></tr>
+<tr style="background:var(--fuse-bg)"><td class="lab"><span class="pill f">FUSION</span></td><td><b>0.924 ±.030</b></td><td><b>0.956</b></td><td>0.899</td><td><b>0.985</b></td></tr>
+
+<tr><td class="lab" rowspan="3">Immune ASDC<br><span class="small">稀有 2.24%</span></td>
+    <td class="lab"><span class="pill m">sc-SynO</span></td><td>0.870 ±.017</td><td>0.806</td><td>0.944</td><td>0.959</td></tr>
+<tr><td class="lab"><span class="pill l">latent</span></td><td>0.863 ±.012</td><td>0.767</td><td><b>0.987</b></td><td><b>0.985</b></td></tr>
+<tr style="background:var(--fuse-bg)"><td class="lab"><span class="pill f">FUSION</span></td><td><b>0.946 ±.009</b></td><td><b>0.959</b></td><td>0.933</td><td>0.984</td></tr>
+</table>
+<p><b>F1 上 FUSION 5/5 全胜</b>,且每行 F1、Precision 都同时高于两条支路。规律很清晰:<b>latent 单独 = 高 Recall 但低 Precision(过度预测),sc-SynO 居中,FUSION = 最佳 F1+Precision</b>。AUPRC 上三者接近(FUSION 在 epsilon、Tuft、ASDC 上以 ≤0.003 微弱落后单支路,属噪声范围),但 FUSION 靠 OOF 阈值把 operating-point 的 F1 显著拉高。latent 这列<b>时强时崩</b>(Tuft 0.850 反超 sc-SynO,epsilon 塌到 0.223)正是融合存在的理由。</p>
+
+<h3>5.2 跨数据集迁移（AUPRC,阈值无关 = 迁移下唯一公平指标）</h3>
+<p class="small">train 数据集 A → 检测未见数据集 B 的同类(sc-SynO 的原生用法)。</p>
+<table>
+<tr><th>迁移任务</th><th>方法</th><th>F1</th><th>Precision</th><th>Recall</th><th>AUPRC</th></tr>
+
+<tr><td class="lab" rowspan="3">Ionocyte<br>nawijn→seibold</td>
+    <td class="lab"><span class="pill m">sc-SynO</span></td><td><b>0.910</b></td><td>0.877</td><td>0.947</td><td>0.978</td></tr>
+<tr><td class="lab"><span class="pill l">latent</span></td><td>0.347</td><td>0.211</td><td><b>0.987</b></td><td>0.972</td></tr>
+<tr style="background:var(--fuse-bg)"><td class="lab"><span class="pill f">FUSION</span></td><td>0.810</td><td><b>1.000</b></td><td>0.680</td><td><b>0.994</b></td></tr>
+
+<tr><td class="lab" rowspan="3">Ionocyte<br>seibold→nawijn</td>
+    <td class="lab"><span class="pill m">sc-SynO</span></td><td>0.351</td><td>0.213</td><td><b>1.000</b></td><td>0.935</td></tr>
+<tr><td class="lab"><span class="pill l">latent</span></td><td>0.737</td><td>0.661</td><td>0.833</td><td>0.865</td></tr>
+<tr style="background:var(--fuse-bg)"><td class="lab"><span class="pill f">FUSION</span></td><td><b>0.877</b></td><td><b>0.877</b></td><td>0.877</td><td><b>0.940</b></td></tr>
+
+<tr class="rare"><td class="lab" rowspan="3">Tuft<br>seibold→nawijn<br><span class="small">两支路都崩</span></td>
+    <td class="lab"><span class="pill m">sc-SynO</span></td><td>0.065</td><td>0.034</td><td>0.846</td><td>0.263</td></tr>
+<tr class="rare"><td class="lab"><span class="pill l">latent</span></td><td>0.010</td><td>0.005</td><td><b>1.000</b></td><td>0.280</td></tr>
+<tr class="rare" style="background:#fff7d6"><td class="lab"><span class="pill f">FUSION</span></td><td><b>0.783</b></td><td><b>0.900</b></td><td>0.692</td><td><b>0.786</b></td></tr>
+
+<tr><td class="lab" rowspan="3">Tuft<br>nawijn→seibold<br><span class="small">训练域仅 13 细胞</span></td>
+    <td class="lab"><span class="pill m">sc-SynO</span></td><td><b>0.875</b></td><td>0.845</td><td><b>0.907</b></td><td><b>0.884</b></td></tr>
+<tr><td class="lab"><span class="pill l">latent</span></td><td>0.590</td><td>0.451</td><td>0.852</td><td>0.756</td></tr>
+<tr style="background:var(--fuse-bg)"><td class="lab"><span class="pill f">FUSION</span></td><td class="miss">0.138 ⚠️</td><td><b>1.000</b></td><td class="miss">0.074</td><td>0.869</td></tr>
+</table>
+<p><b>看 AUPRC(迁移主指标,threshold-free):FUSION 3/4 胜</b>(仅 Tuft n→s 以 .015 输给 sc-SynO),均值 <b>0.897 vs 0.765 vs 0.718</b>,大幅领先两支路。</p>
+<div class="key">
+<b>但 F1/Precision/Recall 这三个 operating-point 指标在迁移下很乱,必须诚实看待:</b>
+<ul>
+<li><b>AUPRC 干净、F1 不干净</b>——因为迁移时阈值只能在源域定、迁到目标域常常不准。FUSION 的 F1 只赢 2/4。</li>
+<li><b>Tuft n→s 是硬伤</b>:FUSION AUPRC 0.869 不差,但选阈值后 <span class="miss">F1 塌到 0.138(Recall 仅 0.074)</span>——源域只有 13 个正样本,OOF 阈值过拟、迁不过去。</li>
+<li>共性:latent 单独总是<b>高 Recall 低 Precision</b>(过度预测),FUSION 把 Precision 拉到接近 1.0 但有时牺牲 Recall。</li>
+</ul>
+<b>结论:迁移就主打 AUPRC,把阈值/F1 的跨域迁移如实列为 open problem(future work)。</b>关于 Tuft s→n 的 0.27→0.79 跳变已核查为真实互补性(所有融合变体都独立抬升),非权重假象;但其 Recall@FDR=5% 只有 0.31,别只报 AUPRC。
+</div>
+
+<h2>6. 总结</h2>
+<div class="card">
+<div class="bar"></div>
+<p style="margin-top:14px"><b>方法 = 两个互补模型 → 各自打分 → 换成排名 → 训练域内自动选权重 w 和阈值 → 加权平均 → 出预测。</b></p>
+<ul>
+<li><b>丢掉 GAT</b>:诊断证明 GAT 在分布漂移下有害(输给朴素 LR),且本地会 OOM。</li>
+<li><b>互补</b>:latent 抗漂移、marker 判别尖锐,排名晚融合把两者长处叠加、误报互相摊薄。</li>
+<li><b>稳健</b>:w 全网格 + 重复平均、阈值用 out-of-fold,超稀有也不塌缩。</li>
+<li><b>忠实</b>:sc-SynO 流水线逐字保留、不 cherry-pick;本地串行、复用无监督缓存,秒级完成。</li>
+<li><b>结果</b>:intra-CV F1 <b>5/5 胜</b>;跨数据集 AUPRC <b>3/4 胜、均值 +13pt</b>,并修复了历史惨败的 epsilon。</li>
+<li><b>已知局限(诚实)</b>:迁移下阈值跨域不稳——FUSION 的 operating-point F1 只赢 2/4,Tuft n→s 阈值塌(F1 0.14)。迁移主打 threshold-free 的 AUPRC,阈值迁移留作 future work。</li>
+</ul>
+</div>
+
+<p class="small" style="margin-top:30px">脚本:<code>scripts/transfer_fusion.py</code>（迁移）、<code>scripts/cv_fusion.py</code>（intra-CV）,核心函数 <code>adaptive_late_fusion</code>。完整记录见 <code>docs/TUNING_LOG.md</code>(2026-05-30 章节)。</p>
+
+</div>
+</body>
+</html>

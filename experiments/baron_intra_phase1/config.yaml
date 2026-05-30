@@ -1,0 +1,73 @@
+# Baron intra-dataset sanity check — Phase 1 experiment config
+# Target: gamma cells (255 cells, 3.0%) for sanity validation
+# Epsilon cells (18, 0.2%) are too few for reliable intra-dataset eval
+
+data:
+  raw_path: data/raw/pancreas_benchmark/baron_human_pancreas.h5ad
+  counts_layer: counts         # raw counts stored in adata.layers["counts"]
+  batch_key: donor             # Baron has 4 donors; pass to scVI for batch correction
+  rare_cell_type: "gamma"      # gamma cells for Phase 1 sanity check
+  cell_type_col: "label"       # obs column with cell type annotations
+
+splits:
+  strategy: stratified         # stratified random split
+  train_frac: 0.7
+  val_frac: 0.15
+  test_frac: 0.15
+  seed: 42
+
+scvi:
+  n_latent: 20
+  max_epochs: 100
+  batch_size: 128
+  early_stopping: true
+
+graph:
+  k: 15
+  metric: cosine
+  symmetrize: true
+  add_self_loops: true
+
+model:
+  hidden_dim: 64
+  n_heads: 4
+  n_layers: 2
+  proj_dim: 128
+  n_classes: 2
+  dropout: 0.2
+
+training:
+  max_epochs: 200
+  lr: 1.0e-3
+  weight_decay: 1.0e-4
+  patience: 40
+  min_epochs: 20
+  warmup_epochs: 25
+  alpha: 1.0                 # focal loss weight
+  beta: 0.5                  # TA-LA loss weight
+  gamma: 0.05               # SupCon loss weight (reduced to avoid SupCon dominance)
+  focal_alpha: 0.85          # rare-class weight in focal loss
+  focal_gamma: 2.0
+  lambda_topo: 0.5
+  supcon_temp: 0.1
+  supcon_batch: 256
+  supcon_min_rare: 32
+  supcon_min_cells: 20       # auto-disable SupCon if rare train < 20
+  bank_size: 256
+  max_grad_norm: 1.0
+
+topology:
+  d_max: 2.0
+  eps: 1.0e-8
+
+evaluation:
+  fdr: 0.05
+  threshold_criterion: f1
+
+outputs:
+  checkpoint_dir: outputs/checkpoints/baron_intra_phase1
+  metrics_dir: outputs/metrics/baron_intra_phase1
+  log_dir: outputs/logs/baron_intra_phase1
+  graph_cache: data/graphs/baron_k15_cosine.pt
+  topology_cache: data/graphs/baron_topology_difficulty.pt
+  scvi_dir: outputs/checkpoints/baron_intra_phase1/scvi

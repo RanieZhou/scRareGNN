@@ -1,0 +1,72 @@
+# Baron intra-dataset — Epsilon cells (18 cells, 0.2%)
+# EXPERIMENT B: 3-fold CV (run with --n-folds 3), SupCon stays off (min_cells 20)
+
+data:
+  raw_path: data/raw/pancreas_benchmark/baron_human_pancreas.h5ad
+  counts_layer: counts
+  batch_key: donor
+  rare_cell_type: "epsilon"
+  cell_type_col: "label"
+
+splits:
+  strategy: stratified
+  train_frac: 0.7
+  val_frac: 0.15
+  test_frac: 0.15
+  seed: 42
+
+scvi:
+  n_latent: 20
+  max_epochs: 100
+  batch_size: 128
+  early_stopping: true
+
+graph:
+  k: 15
+  metric: cosine
+  symmetrize: true
+  add_self_loops: true
+
+model:
+  hidden_dim: 64
+  n_heads: 4
+  n_layers: 2
+  proj_dim: 128
+  n_classes: 2
+  dropout: 0.2
+
+training:
+  max_epochs: 200
+  lr: 1.0e-3
+  weight_decay: 1.0e-4
+  patience: 40
+  min_epochs: 20
+  warmup_epochs: 25
+  alpha: 1.0
+  beta: 0.5
+  gamma: 0.05
+  focal_alpha: 0.9
+  focal_gamma: 2.0
+  lambda_topo: 0.5
+  supcon_temp: 0.1
+  supcon_batch: 256
+  supcon_min_rare: 32
+  supcon_min_cells: 20
+  bank_size: 256
+  max_grad_norm: 1.0
+
+topology:
+  d_max: 2.0
+  eps: 1.0e-8
+
+evaluation:
+  fdr: 0.05
+  threshold_criterion: f1
+
+outputs:
+  checkpoint_dir: outputs/checkpoints/baron_epsilon_3fold
+  metrics_dir: outputs/metrics/baron_epsilon_3fold
+  log_dir: outputs/logs/baron_epsilon_3fold
+  graph_cache: data/graphs/baron_k15_cosine.pt
+  topology_cache: data/graphs/baron_epsilon_topology_difficulty.pt
+  scvi_dir: outputs/checkpoints/baron_intra_phase1/scvi

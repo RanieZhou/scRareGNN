@@ -1,0 +1,8 @@
+torch>=2.0
+numpy
+scipy
+scikit-learn
+anndata
+scanpy
+scvi-tools
+pyyaml

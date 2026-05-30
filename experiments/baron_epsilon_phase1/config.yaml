@@ -1,0 +1,26 @@
+# Baron epsilon — ultra-rare intra-dataset CV (fusion eval only).
+# Epsilon = 18 cells (0.2%); reuses the UNSUPERVISED baron scVI latent (label-
+# independent) cached by baron_intra_phase1. Only the labels differ from gamma.
+# This is the task scRareGNN's GAT lost on (F1 0.438 vs sc-SynO 0.798); we test
+# whether the latent+marker fusion recovers it.
+
+data:
+  raw_path: data/raw/pancreas_benchmark/baron_human_pancreas.h5ad
+  counts_layer: counts
+  batch_key: donor
+  rare_cell_type: "epsilon"
+  cell_type_col: "label"
+
+scvi:
+  n_latent: 20
+  max_epochs: 100
+  batch_size: 128
+  early_stopping: true
+
+evaluation:
+  fdr: 0.05
+  threshold_criterion: f1
+
+outputs:
+  # reuse the unsupervised baron scVI encoder (trained on all baron cells)
+  scvi_dir: outputs/checkpoints/baron_intra_phase1/scvi
